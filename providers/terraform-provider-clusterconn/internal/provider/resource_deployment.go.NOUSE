@@ -1,0 +1,149 @@
+package provider
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+)
+
+var (
+	_ resource.Resource              = &deploymentResource{}
+	_ resource.ResourceWithConfigure = &deploymentResource{}
+)
+
+// deploymentResource stands in for something like a helm_release: a
+// resource that only makes sense once the provider (i.e. the "cluster
+// connection") has been successfully configured.
+type deploymentResource struct {
+	endpoint string
+}
+
+type deploymentResourceModel struct {
+	Name              types.String `tfsdk:"name"`
+	Payload           types.String `tfsdk:"payload"`
+	ID                types.String `tfsdk:"id"`
+	EffectiveEndpoint types.String `tfsdk:"effective_endpoint"`
+}
+
+func NewDeploymentResource() resource.Resource {
+	return &deploymentResource{}
+}
+
+func (r *deploymentResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_deployment"
+}
+
+func (r *deploymentResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		Description: "Simulates deploying something (like a helm_release) onto the cluster the provider was configured against.",
+		Attributes: map[string]schema.Attribute{
+			"name": schema.StringAttribute{
+				Required:    true,
+				Description: "Name of the simulated deployment.",
+			},
+			"payload": schema.StringAttribute{
+				Required:    true,
+				Description: "Arbitrary content to record for this deployment.",
+			},
+			"id": schema.StringAttribute{
+				Computed: true,
+			},
+			"effective_endpoint": schema.StringAttribute{
+				Computed:    true,
+				Description: "The provider's configured endpoint, recorded at apply time - proof the provider was fully initialized before this resource ran.",
+			},
+		},
+	}
+}
+
+// Configure receives whatever the provider's Configure method put into
+// resp.ResourceData - here, the resolved endpoint string.
+func (r *deploymentResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	if req.ProviderData == nil {
+		return
+	}
+	endpoint, ok := req.ProviderData.(string)
+	if !ok {
+		resp.Diagnostics.AddError(
+			"Unexpected provider data type",
+			fmt.Sprintf("Expected string, got: %T", req.ProviderData),
+		)
+		return
+	}
+	r.endpoint = endpoint
+}
+
+func (r *deploymentResource) filename(name string) string {
+	return filepath.Join("deployments", name+".txt")
+}
+
+func (r *deploymentResource) write(m deploymentResourceModel) error {
+	if err := os.MkdirAll("deployments", 0o755); err != nil {
+		return err
+	}
+	content := fmt.Sprintf("endpoint=%s\nname=%s\npayload=%s\n", r.endpoint, m.Name.ValueString(), m.Payload.ValueString())
+	return os.WriteFile(r.filename(m.Name.ValueString()), []byte(content), 0o644)
+}
+
+func (r *deploymentResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var data deploymentResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	data.ID = types.StringValue(data.Name.ValueString())
+	data.EffectiveEndpoint = types.StringValue(r.endpoint)
+
+	if err := r.write(data); err != nil {
+		resp.Diagnostics.AddError("Failed to write simulated deployment record", err.Error())
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+func (r *deploymentResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var data deploymentResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if _, err := os.Stat(r.filename(data.Name.ValueString())); os.IsNotExist(err) {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+func (r *deploymentResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var data deploymentResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	data.ID = types.StringValue(data.Name.ValueString())
+	data.EffectiveEndpoint = types.StringValue(r.endpoint)
+
+	if err := r.write(data); err != nil {
+		resp.Diagnostics.AddError("Failed to write simulated deployment record", err.Error())
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+func (r *deploymentResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var data deploymentResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	_ = os.Remove(r.filename(data.Name.ValueString()))
+}

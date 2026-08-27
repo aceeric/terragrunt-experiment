@@ -1,0 +1,20 @@
+# Edit provider_installation.filesystem_mirror.path below to the path that you
+# compiled the provider binary to per the project README. This supports `terragrunt
+# run --all` since filesystem mirrors are honored by `init`.
+#
+# Only the clusterconn provider needs this: it's a hand-written, unpublished
+# provider used just for this project. hashicorp/local and hashicorp/random are
+# real, published providers and install normally via `terragrunt init` on
+# any machine with regular internet access - the `direct { exclude = [...] }`
+# block below makes sure they keep doing so.
+
+provider_installation {
+  filesystem_mirror {
+    path    = "/home/eace/.terraform.d/plugin-mirror"
+    include = ["local/demo/clusterconn"]
+  }
+
+  direct {
+    exclude = ["local/demo/clusterconn"]
+  }
+}
